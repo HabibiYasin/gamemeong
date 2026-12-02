@@ -1,5 +1,6 @@
 extends Node2D
 
+const Cover := preload("res://scripts/cover.gd")
 const ART := preload("res://Assets/Weapon/projectile pistol.png")
 const SPEED := 1130.0
 const LIFETIME := 1.25
@@ -27,6 +28,8 @@ func _ready() -> void:
 		add_to_group(&"enemy_projectiles")
 		if is_instance_valid(shooter):
 			firing_position = shooter.global_position
+	else:
+		add_to_group(&"player_bullets")
 	var sprite := Sprite2D.new()
 	sprite.texture = ART
 	sprite.scale = Vector2.ONE * (0.32 * size_scale)
@@ -39,7 +42,7 @@ func _physics_process(delta: float) -> void:
 	var travel_time := minf(delta * speed_scale, lifetime)
 	var next_position := global_position + direction * SPEED * travel_time
 	var space := get_world_2d().direct_space_state
-	var mask := 5 if hostile else 11
+	var mask := (5 if hostile else 11) | Cover.LAYER
 	var hit := {}
 	if previous_position != global_position:
 		hit = space.intersect_ray(PhysicsRayQueryParameters2D.create(previous_position, global_position, mask))

@@ -13,6 +13,8 @@ const Upgrades := preload("res://scripts/upgrades.gd")
 const GREY := preload("res://Assets/Character/Main/Grey full.png")
 const OYEN := preload("res://Assets/Character/Main/Oyen full.png")
 const THROW_ATLAS := preload("res://Assets/Character/Main/Grey throw dynamite.png")
+const GREY_SLIDE := preload("res://Assets/Character/Main/Grey’s Slide.png")
+const OYEN_SLIDE := preload("res://Assets/Character/Main/Oyen's slide.png")
 const GREY_AIM := [
 	preload("res://Assets/Character/Main/Four-frame grey cowboy cat firing skyward-2.png"),
 	preload("res://Assets/Character/Main/Grey cowboy cat firing downward-4.png"),
@@ -28,11 +30,16 @@ const OYEN_AIM := [
 const AIM_FLOORS_GREY := [624, 623, 624, 647]
 const AIM_FLOORS_OYEN := [635, 610, 657, 647]
 const FRAME_SIZE := Vector2i(237, 222)
+const SLIDE_FRAME_SIZE := Vector2i(543, 724)
+const PLAYER_COLLISION_LAYER := 3
 const SPEED := 335.0
 const ACCELERATION := 2500.0
 const GRAVITY := 1750.0
 const JUMP_SPEED := 800.0
 const JUMP_GRACE := 0.10
+const SLIDE_SPEED := 645.0
+const SLIDE_DURATION := 0.4
+const SLIDE_COOLDOWN := 2.0
 const DOUBLE_JUMP_COOLDOWN := 2.0
 const SHIELD_COOLDOWN := 10.0
 const SHOT_INTERVAL := 0.24
@@ -61,6 +68,8 @@ var dynamite_stock := MAX_DYNAMITE
 var hit_cooldown := 0.0
 var upgrade_levels: Dictionary[Upgrades.Id, int] = {}
 var air_jump_available := true
+var slide_left := 0.0
+var slide_cooldown := 0.0
 var double_jump_cooldown := 0.0
 var shield_cooldown := 0.0
 var death_time_left := 0.0
@@ -81,6 +90,8 @@ func _ready() -> void:
 	_add_animation(frames, &"throw", 724 if not is_oyen else 1099, [0, 1, 2, 3], 12.0, false)
 	_add_animation(frames, &"hurt", 1141 if not is_oyen else 1320, [0, 1, 2, 3], 16.0, false)
 	_add_animation(frames, &"fall_down", 1628 if not is_oyen else 1767, [0, 1, 2, 3], 9.0, false)
+	var slide_atlas := OYEN_SLIDE if is_oyen else GREY_SLIDE
+	_add_frames(frames, &"slide", slide_atlas, SLIDE_FRAME_SIZE, SLIDE_FRAME_SIZE.y, [0, 1, 2, 3], 4.0 / SLIDE_DURATION, false)
 	var aim_atlases := OYEN_AIM if is_oyen else GREY_AIM
 	for index in aim_atlases.size():
 		var pose_columns: Array[int] = [1]
@@ -133,6 +144,7 @@ func _add_frames(
 
 
 func _physics_process(delta: float) -> void:
+	slide_cooldown = maxf(slide_cooldown - delta, 0.0)
 	if health <= 0:
 		if not is_on_floor():
 			velocity.y += GRAVITY * delta
@@ -152,10 +164,25 @@ func _physics_process(delta: float) -> void:
 		shield_cooldown = maxf(shield_cooldown - delta, 0.0)
 		if shield_cooldown == 0.0:
 			_update_shield()
+
+	var next_aim := int(Input.is_action_pressed(&"aim_down")) - int(Input.is_action_pressed(&"aim_up"))
+	var aim_changed := next_aim != aim
+	aim = next_aim
+	shot_cooldown = maxf(shot_cooldown - delta, 0.0)
+	if not Input.is_action_pressed(&"shoot"):
+		shoot_ready = true
+	if slide_left > 0.0:
+		_update_slide(delta)
+		return
+
 	var direction := Input.get_axis(&"move_left", &"move_right")
 	if direction != 0.0 and not throwing and sprite.animation != &"hurt":
 		facing = 1 if direction > 0.0 else -1
 		sprite.flip_h = facing < 0
+	if Input.is_action_just_pressed(&"slide") and slide_cooldown <= 0.0 and is_on_floor() and not throwing and sprite.animation != &"hurt":
+		_start_slide()
+		_update_slide(delta)
+		return
 	velocity.x = move_toward(velocity.x, direction * SPEED, ACCELERATION * delta)
 
 	if is_on_floor():
@@ -178,12 +205,6 @@ func _physics_process(delta: float) -> void:
 		jump_buffer = 0.0
 	move_and_slide()
 
-	var next_aim := int(Input.is_action_pressed(&"aim_down")) - int(Input.is_action_pressed(&"aim_up"))
-	var aim_changed := next_aim != aim
-	aim = next_aim
-	shot_cooldown = maxf(shot_cooldown - delta, 0.0)
-	if not Input.is_action_pressed(&"shoot"):
-		shoot_ready = true
 	if throwing or sprite.animation == &"hurt":
 		return
 	if Input.is_action_just_pressed(&"throw_dynamite") and dynamite_stock > 0:
@@ -192,6 +213,35 @@ func _physics_process(delta: float) -> void:
 		_shoot()
 	elif shot_cooldown <= _shot_interval() - SHOT_POSE_DURATION or aim_changed:
 		_animate_movement()
+
+
+func _start_slide() -> void:
+	slide_left = SLIDE_DURATION
+	slide_cooldown = SLIDE_COOLDOWN
+	jump_buffer = 0.0
+	coyote_time = JUMP_GRACE
+	air_jump_available = true
+	set_collision_layer_value(PLAYER_COLLISION_LAYER, false)
+	var scale_factor := 0.24 if is_oyen else 0.29
+	var floor_y := 619.0 if is_oyen else 597.0
+	sprite.scale = Vector2.ONE * scale_factor
+	sprite.position.y = (SLIDE_FRAME_SIZE.y * 0.5 - floor_y) * scale_factor
+	sprite.play(&"slide")
+	sprite.set_frame_and_progress(0, 0.0)
+
+
+func _update_slide(delta: float) -> void:
+	velocity.x = facing * lerpf(SPEED, SLIDE_SPEED, slide_left / SLIDE_DURATION)
+	move_and_slide()
+	slide_left = maxf(slide_left - delta, 0.0)
+	if slide_left <= 0.0 or not is_on_floor():
+		_end_slide()
+		_animate_movement()
+
+
+func _end_slide() -> void:
+	slide_left = 0.0
+	set_collision_layer_value(PLAYER_COLLISION_LAYER, true)
 
 
 func _start_throw() -> void:
@@ -223,6 +273,7 @@ func restore_health() -> bool:
 
 
 func respawn() -> void:
+	_end_slide()
 	health = MAX_HEALTH
 	hit_cooldown = 0.0
 	respawn_blink_left = RESPAWN_BLINK_DURATION
@@ -283,7 +334,9 @@ func _on_sprite_frame_changed() -> void:
 
 func _spawn_dynamite(distance_scale: float) -> void:
 	var dynamite := Dynamite.new()
-	dynamite.position = get_parent().to_local(global_position + Vector2(38.0 * facing, -65.0))
+	var origin := global_position + Vector2(0.0, -65.0)
+	var muzzle := Dynamite.clear_muzzle(get_world_2d().direct_space_state, origin, origin + Vector2(38.0 * facing, 0.0))
+	dynamite.position = get_parent().to_local(muzzle)
 	dynamite.size_scale = 1.0 + 0.50 * _upgrade_level(Upgrades.Id.BIG_D)
 	dynamite.launch(facing, distance_scale)
 	get_parent().add_child(dynamite)
@@ -393,6 +446,19 @@ func take_hit(
 	_point: Vector2, _direction: int, projectile: bool = false, damage: int = 1,
 	attacker_position: Vector2 = Vector2.INF
 ) -> void:
+	if slide_left <= 0.0:
+		_apply_damage(projectile, damage, attacker_position)
+
+
+func take_blast(
+	center: Vector2, radius: float, projectile: bool = false, damage: int = 1,
+	attacker_position: Vector2 = Vector2.INF
+) -> void:
+	if (global_position + Vector2(0.0, -51.0)).distance_squared_to(center) <= radius * radius:
+		_apply_damage(projectile, damage, attacker_position)
+
+
+func _apply_damage(projectile: bool, damage: int, attacker_position: Vector2) -> void:
 	if hit_cooldown > 0.0 or health <= 0 or respawn_blink_left > 0.0:
 		return
 	var miss_chance := 0.10 * _upgrade_level(Upgrades.Id.MISS_YOU)
@@ -404,6 +470,8 @@ func take_hit(
 		shield_cooldown = SHIELD_COOLDOWN
 		_update_shield()
 		return
+	if slide_left > 0.0:
+		_end_slide()
 	hit_cooldown = 0.62
 	health = maxi(health - damage, 0)
 	health_changed.emit(health)
@@ -417,14 +485,6 @@ func take_hit(
 	else:
 		sprite.play(&"hurt")
 		sprite.set_frame_and_progress(0, 0.0)
-
-
-func take_blast(
-	center: Vector2, radius: float, projectile: bool = false, damage: int = 1,
-	attacker_position: Vector2 = Vector2.INF
-) -> void:
-	if (global_position + Vector2(0.0, -51.0)).distance_squared_to(center) <= radius * radius:
-		take_hit(center, 1 if global_position.x >= center.x else -1, projectile, damage, attacker_position)
 
 
 func _show_miss(attacker_position: Vector2) -> void:

@@ -3,6 +3,7 @@ extends CharacterBody2D
 signal defeated
 
 const Bullet := preload("res://scripts/bullet.gd")
+const Cover := preload("res://scripts/cover.gd")
 const Dynamite := preload("res://scripts/dynamite.gd")
 const SHEETS := [
 	[preload("res://Assets/Character/Mob/Mob1.1.png"), preload("res://Assets/Character/Mob/Mob1.2.png"), preload("res://Assets/Character/Mob/Mob1.3.png")],
@@ -14,11 +15,21 @@ const MOVE_SPEED := 145.0
 const KNIFE_MOVE_SPEED := 225.0
 const KNIFE_JUMP_SPEED := 810.0
 const KNIFE_JUMP_RANGE := 175.0
-const ATTACK_RANGES: Array[float] = [570.0, 72.0, 305.0, 340.0]
-const ATTACK_HEIGHTS: Array[float] = [225.0, 63.0, 115.0, 115.0]
+const KNIFE_RETREAT_DURATION := 2.0
+const CANNON_SPEED := 690.0
+const OBSTACLE_JUMP_SPEED := 705.0
+const CRATE_COVER_PAUSE := 0.65
+const DODGE_DURATION := 0.43
+const SHOT_DODGE_LOOKAHEAD := 0.35
+const BLAST_DODGE_LOOKAHEAD := 0.48
+const SOLID_MASK := 1 | Cover.LAYER
+const ATTACK_RANGES: Array[float] = [570.0, 72.0, 540.0, 660.0]
+const ATTACK_HEIGHTS: Array[float] = [225.0, 63.0, 255.0, 320.0]
 const ATTACK_INTERVALS := [1.25, 0.90, 1.85, 2.35]
+const HARD_MIN_RANGES := [245.0, 0.0, 280.0, 335.0]
 const BASE_FLOORS := [[264, 254, 243], [266, 260, 250], [263, 263, 253], [220, 218, 209]]
 const HURT_FLOORS := [249, 253, 257, 215]
+const JUMP_FLOORS := [249, 253, 259, 213]
 const FALL_DOWN_EDGES := [
 	[0, 280, 524, 807, 1122],
 	[0, 280, 560, 820, 1122],
@@ -34,6 +45,7 @@ enum Kind { PISTOL, KNIFE, DYNAMITE, CANNON }
 var kind := Kind.PISTOL
 var player: CharacterBody2D
 var difficulty_speed := 1.0
+var hard_mode := false
 var health := MAX_HEALTH_BY_KIND[Kind.PISTOL]
 var facing := -1
 var cooldown := 0.5
@@ -42,12 +54,20 @@ var released := false
 var sprite: AnimatedSprite2D
 var floors := {}
 var scatter_direction := -1
+var retreat_direction := -1
+var retreat_left := 0.0
+var dodge_direction := 1
+var dodge_left := 0.0
+var dodge_cooldown := 0.0
+var cover_jump_direction := 0
+var behind_crate := false
+var crate_cover_left := 0.0
 
 
 func _ready() -> void:
 	health = MAX_HEALTH_BY_KIND[kind]
 	collision_layer = 8
-	collision_mask = 1
+	collision_mask = 17 | Cover.LAYER
 	floor_snap_length = 5.0
 	z_index = 1
 	add_to_group(&"enemy_mobs")
@@ -65,6 +85,7 @@ func _ready() -> void:
 	_add_frames(&"idle", build[0], 4, 5, 0, BASE_FLOORS[kind][0], 5.0, true)
 	_add_frames(&"run", build[0], 4, 5, 1, BASE_FLOORS[kind][1], 10.0 * _movement_scale(), true)
 	_add_frames(&"hurt", build[0], 4, 5, 2, HURT_FLOORS[kind], 16.0, false)
+	_add_frames(&"jump", build[0], 4, 5, 3, JUMP_FLOORS[kind], 8.0, false)
 	_add_frames(&"fall_down", build[0], 4, 5, 4, BASE_FLOORS[kind][2], 9.0, false)
 	var attack_columns := 6 if kind == Kind.CANNON else 4
 	_add_frames(&"attack", build[1], attack_columns, 3, 1, ATTACK_FLOORS[kind][0], 9.0, false)
@@ -72,8 +93,10 @@ func _ready() -> void:
 	if kind == Kind.PISTOL:
 		_add_frames(&"attack_up", build[1], 4, 3, 0, 332, 9.0, false)
 		_add_frames(&"attack_down", build[1], 4, 3, 2, 332, 9.0, false)
+	elif kind == Kind.CANNON:
+		_add_frames(&"attack_up", build[1], 6, 3, 0, 277, 9.0, false)
+		_add_frames(&"attack_down", build[1], 6, 3, 2, 278, 9.0, false)
 	elif kind == Kind.KNIFE:
-		_add_frames(&"jump", build[0], 4, 5, 3, 253, 8.0, false)
 		_add_frames(&"attack_air", build[1], 4, 3, 0, 338, 13.0, false)
 	add_child(sprite)
 	sprite.frame_changed.connect(_on_attack_frame)
@@ -109,6 +132,10 @@ func _physics_process(delta: float) -> void:
 	if not is_instance_valid(player):
 		return
 	cooldown = maxf(cooldown - delta, 0.0)
+	dodge_cooldown = maxf(dodge_cooldown - delta, 0.0)
+	crate_cover_left = maxf(crate_cover_left - delta, 0.0)
+	if is_on_floor():
+		cover_jump_direction = 0
 	if health <= 0 or sprite.animation == &"hurt":
 		velocity.x = 0.0
 		_move_with_gravity(delta)
@@ -120,6 +147,25 @@ func _physics_process(delta: float) -> void:
 			scatter_direction = -scatter_direction
 		facing = scatter_direction
 		_play(&"run")
+		_jump_over_cover(facing)
+		velocity.x = move_toward(velocity.x, facing * move_speed, 2100.0 * movement_scale * delta)
+		_move_with_gravity(delta)
+		return
+	if retreat_left > 0.0:
+		retreat_left = maxf(retreat_left - delta, 0.0)
+		if is_on_wall() and retreat_direction * get_wall_normal().x < 0.0:
+			retreat_direction = -retreat_direction
+		facing = retreat_direction
+		_play(&"run")
+		_jump_over_cover(facing)
+		velocity.x = move_toward(velocity.x, facing * move_speed, 2100.0 * movement_scale * delta)
+		_move_with_gravity(delta)
+		return
+	if hard_mode and _dodge_threat(delta, move_speed):
+		return
+	if cover_jump_direction != 0:
+		facing = cover_jump_direction
+		_play(&"jump")
 		velocity.x = move_toward(velocity.x, facing * move_speed, 2100.0 * movement_scale * delta)
 		_move_with_gravity(delta)
 		return
@@ -129,31 +175,41 @@ func _physics_process(delta: float) -> void:
 	if kind == Kind.KNIFE and is_on_floor() and distance < KNIFE_JUMP_RANGE and player_above and not released:
 		velocity.y = -KNIFE_JUMP_SPEED
 	var knife_airborne := kind == Kind.KNIFE and (not is_on_floor() or velocity.y < 0.0)
+	var aims := kind == Kind.PISTOL or kind == Kind.CANNON
 	var moving := false
 	if not attacking:
 		facing = -1 if offset.x < 0.0 else 1
 		var within_height := absf(offset.y) < ATTACK_HEIGHTS[kind]
-		if distance <= ATTACK_RANGES[kind] and within_height and cooldown <= 0.0:
+		var in_range := distance <= ATTACK_RANGES[kind] and within_height
+		var clear_shot := not in_range or _has_attack_path()
+		var waiting_in_cover := _wait_in_crate_cover(in_range and not clear_shot)
+		var has_footing := is_on_floor() or is_zero_approx(velocity.y)
+		var backing_off := hard_mode and clear_shot and has_footing and _should_back_off(distance, offset.y)
+		if in_range and clear_shot and not backing_off and cooldown <= 0.0:
 			attacking = true
 			cooldown = ATTACK_INTERVALS[kind]
 			released = false
 			var rushing := kind == Kind.KNIFE and distance > 48.0
-			if kind == Kind.PISTOL:
-				_play(_pistol_animation(offset))
+			if aims:
+				_play(_ranged_attack_animation(offset))
 			elif knife_airborne:
 				_play(&"attack_air")
 			else:
 				_play(&"attack_moving" if rushing else &"attack")
 		else:
-			var stopping_distance := 32.0 if knife_airborne or not within_height else ATTACK_RANGES[kind] * 0.82
-			moving = distance > stopping_distance
-			if knife_airborne:
+			var stopping_distance := 32.0 if knife_airborne or not within_height or not clear_shot else ATTACK_RANGES[kind] * 0.82
+			moving = not waiting_in_cover and (backing_off or distance > stopping_distance)
+			if backing_off:
+				facing = -facing
+			if moving:
+				_jump_over_cover(facing)
+			if knife_airborne or velocity.y < 0.0 or (moving and not is_on_floor()):
 				_play(&"jump")
 			else:
 				_play(&"run" if moving else &"idle")
 
-	if kind == Kind.PISTOL and attacking and not released:
-		_update_pistol_aim(offset)
+	if aims and attacking and not released:
+		_update_ranged_aim(offset)
 
 	var target_speed := move_speed if moving else 0.0
 	if attacking and (sprite.animation == &"attack_moving" or (knife_airborne and distance > 48.0)):
@@ -172,11 +228,158 @@ func _move_with_gravity(delta: float) -> void:
 	move_and_slide()
 
 
+func _jump_over_cover(direction: int) -> void:
+	if not is_on_floor():
+		return
+	var center := global_position + Vector2(0.0, -46.0)
+	if not _ray(center, center + Vector2(direction * 57.0, 0.0), Cover.LAYER).is_empty():
+		cover_jump_direction = direction
+		velocity.y = -OBSTACLE_JUMP_SPEED
+
+
+func _should_back_off(distance: float, height: float) -> bool:
+	var preferred_distance: float = HARD_MIN_RANGES[kind]
+	if distance >= preferred_distance or absf(height) >= 110.0:
+		return false
+	if cooldown <= 0.0 and distance < preferred_distance * 0.6:
+		return false
+	var center := global_position + Vector2(0.0, -46.0)
+	return _ray(center, center - Vector2(facing * 41.0, 0.0), SOLID_MASK).is_empty()
+
+
+func _attack_obstacle() -> Dictionary:
+	var aim_height := -49.0 if kind == Kind.PISTOL else -53.0
+	var origin := global_position + Vector2(0.0, aim_height)
+	var target_height := aim_height if kind == Kind.PISTOL else -51.0
+	var target := player.global_position + Vector2(0.0, target_height)
+	return _ray(origin, target, SOLID_MASK)
+
+
+func _wait_in_crate_cover(blocked: bool) -> bool:
+	var sheltered := false
+	if blocked and kind != Kind.KNIFE and is_on_floor():
+		var cover := _attack_obstacle().get("collider") as Cover
+		sheltered = is_instance_valid(cover) and not cover.is_barrel
+	if sheltered and not behind_crate:
+		crate_cover_left = CRATE_COVER_PAUSE
+	behind_crate = sheltered
+	return sheltered and crate_cover_left > 0.0
+
+
+func _has_attack_path() -> bool:
+	var obstacle := _attack_obstacle()
+	if obstacle.is_empty():
+		return true
+	var cover := obstacle.get("collider") as Cover
+	if not hard_mode and kind != Kind.KNIFE and is_instance_valid(cover) and cover.is_barrel:
+		return true
+	if kind != Kind.DYNAMITE:
+		return false
+	var origin := global_position + Vector2(0.0, -53.0)
+	var target := player.global_position + Vector2(0.0, -51.0)
+	var muzzle := origin + Vector2(facing * 43.0, 0.0)
+	muzzle = Dynamite.clear_muzzle(get_world_2d().direct_space_state, origin, muzzle)
+	var duration := Dynamite.throw_time(target - muzzle)
+	var launch_velocity := Dynamite.throw_velocity(target - muzzle, duration)
+	var previous := muzzle
+	for step in range(1, 6):
+		var time := duration * float(step) / 5.0
+		var point := muzzle + launch_velocity * time + Vector2.DOWN * (Dynamite.GRAVITY * time * time * 0.5)
+		if not _ray(previous, point, SOLID_MASK).is_empty():
+			return false
+		previous = point
+	return true
+
+
+func _ray(start: Vector2, end: Vector2, mask: int) -> Dictionary:
+	return get_world_2d().direct_space_state.intersect_ray(PhysicsRayQueryParameters2D.create(start, end, mask))
+
+
+func _dodge_threat(delta: float, move_speed: float) -> bool:
+	if dodge_left <= 0.0:
+		if dodge_cooldown > 0.0:
+			return false
+		var center := global_position + Vector2(0.0, -46.0)
+		var blast := _incoming_blast(center)
+		if blast.is_finite():
+			_begin_dodge(1 if center.x >= blast.x else -1, true)
+		else:
+			var bullet := _incoming_bullet(center)
+			if not is_instance_valid(bullet):
+				return false
+			var step := int(signf(bullet.direction.x))
+			if absf(bullet.direction.y) > 0.45:
+				step = 1 if center.x >= bullet.global_position.x else -1
+			_begin_dodge(step, absf(bullet.direction.y) <= 0.45)
+	dodge_left = maxf(dodge_left - delta, 0.0)
+	if is_on_wall() and velocity.y >= 0.0 and dodge_direction * get_wall_normal().x < 0.0:
+		dodge_direction = -dodge_direction
+	facing = dodge_direction
+	_play(&"jump" if not is_on_floor() or velocity.y < 0.0 else &"run")
+	var dodge_speed := clampf(move_speed * 1.4, 260.0, 420.0)
+	velocity.x = move_toward(velocity.x, facing * dodge_speed, 2700.0 * delta)
+	_move_with_gravity(delta)
+	return true
+
+
+func _begin_dodge(direction: int, jump: bool) -> void:
+	dodge_direction = direction
+	dodge_left = DODGE_DURATION
+	dodge_cooldown = randf_range(0.95, 1.35)
+	if attacking and not released:
+		cooldown = minf(cooldown, 0.30)
+	attacking = false
+	released = false
+	if jump and is_on_floor():
+		velocity.y = -OBSTACLE_JUMP_SPEED
+	else:
+		_jump_over_cover(direction)
+
+
+func _incoming_bullet(center: Vector2) -> Node2D:
+	for bullet in get_tree().get_nodes_in_group(&"player_bullets"):
+		if bullet.is_queued_for_deletion():
+			continue
+		var speed: float = Bullet.SPEED * bullet.speed_scale
+		var offset: Vector2 = center - bullet.global_position
+		var forward_distance: float = offset.dot(bullet.direction)
+		if forward_distance < speed * 0.10 or forward_distance > speed * SHOT_DODGE_LOOKAHEAD:
+			continue
+		if forward_distance > Bullet.SPEED * bullet.lifetime:
+			continue
+		var closest: Vector2 = bullet.global_position + bullet.direction * forward_distance
+		if center.distance_squared_to(closest) <= 41.0 * 41.0 and _ray(bullet.global_position, closest, SOLID_MASK).is_empty():
+			return bullet
+	return null
+
+
+func _incoming_blast(center: Vector2) -> Vector2:
+	for bomb in get_tree().get_nodes_in_group(&"mob_blast_threats"):
+		var time: float = bomb.fuse - bomb.age
+		if time <= 0.0 or time > BLAST_DODGE_LOOKAHEAD or bomb.is_queued_for_deletion():
+			continue
+		var danger: Vector2 = bomb.global_position
+		if not bomb.loot_bomb:
+			danger += bomb.velocity * time + Vector2.DOWN * (Dynamite.GRAVITY * time * time * 0.5)
+			var obstacle := _ray(bomb.global_position, danger, SOLID_MASK)
+			if not obstacle.is_empty():
+				danger = obstacle.position + obstacle.normal * Dynamite.COLLISION_RADIUS
+		var reach: float = Dynamite.BLAST_RADIUS * bomb.size_scale + 24.0
+		if center.distance_squared_to(danger) <= reach * reach and _ray(danger, center, Cover.LAYER).is_empty():
+			return danger
+	return Vector2.INF
+
+
 func begin_scattering(direction: int) -> void:
 	scatter_direction = direction
 	facing = direction
 	attacking = false
 	released = false
+	retreat_left = 0.0
+	dodge_left = 0.0
+	cover_jump_direction = 0
+	behind_crate = false
+	crate_cover_left = 0.0
 	_play(&"run")
 
 
@@ -188,8 +391,10 @@ func _play(animation: StringName) -> void:
 	sprite.play(animation)
 
 
-func _pistol_animation(offset: Vector2) -> StringName:
+func _ranged_attack_animation(offset: Vector2) -> StringName:
 	var tilt_threshold := absf(offset.x) * 0.30
+	if kind == Kind.CANNON:
+		tilt_threshold = minf(tilt_threshold, 45.0)
 	if offset.y < -tilt_threshold:
 		return &"attack_up"
 	if offset.y > tilt_threshold:
@@ -197,11 +402,11 @@ func _pistol_animation(offset: Vector2) -> StringName:
 	return &"attack"
 
 
-func _update_pistol_aim(offset: Vector2) -> void:
+func _update_ranged_aim(offset: Vector2) -> void:
 	if not is_zero_approx(offset.x):
 		facing = -1 if offset.x < 0.0 else 1
 	sprite.flip_h = facing > 0
-	var animation := _pistol_animation(offset)
+	var animation := _ranged_attack_animation(offset)
 	if sprite.animation == animation:
 		return
 	var frame := sprite.frame
@@ -215,10 +420,13 @@ func _on_attack_frame() -> void:
 	if not attacking or released or sprite.frame < release_frame or not is_instance_valid(player) or player.health <= 0:
 		return
 	released = true
+	if not _has_attack_path():
+		cooldown = minf(cooldown, 0.30)
+		return
 	match kind:
 		Kind.PISTOL:
 			var offset := player.global_position - global_position
-			_update_pistol_aim(offset)
+			_update_ranged_aim(offset)
 			var direction := offset.normalized() if not offset.is_zero_approx() else Vector2(facing, 0.0)
 			var bullet := Bullet.new()
 			var origin := global_position + Vector2(0.0, -49.0)
@@ -231,19 +439,32 @@ func _on_attack_frame() -> void:
 		Kind.KNIFE:
 			var offset := player.global_position - global_position
 			if absf(offset.y) < 59.0 and offset.x * facing >= -16.0 and absf(offset.x) <= 88.0:
+				var previous_health: int = player.health
 				player.take_hit(global_position, facing)
+				if player.health > 0 and player.health < previous_health:
+					retreat_direction = -facing if is_zero_approx(offset.x) else -int(signf(offset.x))
+					retreat_left = KNIFE_RETREAT_DURATION
+					attacking = false
+					released = false
 		Kind.DYNAMITE, Kind.CANNON:
 			var bomb := Dynamite.new()
 			bomb.enemy_player = player
 			bomb.cannonball = kind == Kind.CANNON
-			bomb.position = position + Vector2(facing * 43.0, -53.0)
+			var origin := global_position + Vector2(0.0, -53.0)
+			var target := player.global_position + Vector2(0.0, -51.0)
+			var offset := target - origin
+			var muzzle := origin + Vector2(facing * 43.0, 0.0)
 			if bomb.cannonball:
+				_update_ranged_aim(player.global_position - global_position)
+				var direction := offset.normalized() if not offset.is_zero_approx() else Vector2(facing, 0.0)
+				muzzle = origin + direction * minf(43.0, offset.length() * 0.5)
 				bomb.shooter = self
 				bomb.speed_scale = difficulty_speed
-				bomb.velocity = Vector2(facing * 540.0, -45.0)
-			else:
-				var distance := absf(player.global_position.x - global_position.x)
-				bomb.velocity = Vector2(facing * clampf(distance * 1.55, 115.0, 480.0), -425.0)
+				bomb.velocity = direction * CANNON_SPEED
+			muzzle = Dynamite.clear_muzzle(get_world_2d().direct_space_state, origin, muzzle)
+			if not bomb.cannonball:
+				bomb.launch_at(target - muzzle)
+			bomb.position = get_parent().to_local(muzzle)
 			get_parent().add_child(bomb)
 
 

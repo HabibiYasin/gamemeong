@@ -1,5 +1,6 @@
 extends CharacterBody2D
 
+const Cover := preload("res://scripts/cover.gd")
 const ART := preload("res://Assets/Weapon/dynamite.png")
 const MOB_ART := preload("res://Assets/Weapon/Mob 3.png")
 const CANNON_ART := preload("res://Assets/Weapon/projectile mob 4.png")
@@ -18,13 +19,18 @@ const BLAST_RADIUS := 118.0
 const PLAYER_BLAST_DAMAGE := 2
 const ENEMY_BLAST_DAMAGE := 2
 const GRAVITY := 1450.0
+const COLLISION_RADIUS := 10.0
+const MIN_FUSE := 0.5
+const MAX_FUSE := 1.5
 
-var fuse := 1.05
+var fuse := randf_range(MIN_FUSE, MAX_FUSE)
+var age := 0.0
 var art: Sprite2D
 var enemy_player: Node2D
 var shooter: Node2D
 var firing_position := Vector2.INF
 var cannonball := false
+var loot_bomb := false
 var size_scale := 1.0
 var speed_scale := 1.0
 var mob_frames: Array[AtlasTexture] = []
@@ -34,16 +40,37 @@ func launch(direction: int, distance_scale: float = 1.0) -> void:
 	velocity = Vector2(490.0 * direction * distance_scale, -460.0)
 
 
+func launch_at(offset: Vector2) -> void:
+	velocity = throw_velocity(offset, throw_time(offset))
+
+
+static func throw_time(offset: Vector2) -> float:
+	return clampf(absf(offset.x) / 550.0, 0.64, 1.10)
+
+
+static func throw_velocity(offset: Vector2, flight_time: float) -> Vector2:
+	return offset / flight_time - Vector2.DOWN * (GRAVITY * flight_time * 0.5)
+
+
+static func clear_muzzle(space: PhysicsDirectSpaceState2D, origin: Vector2, muzzle: Vector2) -> Vector2:
+	var hit := space.intersect_ray(PhysicsRayQueryParameters2D.create(origin, muzzle, Cover.LAYER))
+	if hit.is_empty():
+		return muzzle
+	return hit.position + hit.normal * (COLLISION_RADIUS + 1.0)
+
+
 func _ready() -> void:
 	collision_layer = 0
-	collision_mask = 5 if cannonball else 1
+	collision_mask = (5 if cannonball else 1) | Cover.LAYER
 	z_index = 4
-	if is_instance_valid(enemy_player):
+	if is_instance_valid(enemy_player) and not loot_bomb:
 		add_to_group(&"enemy_projectiles")
 		if is_instance_valid(shooter):
 			firing_position = shooter.global_position
+	else:
+		add_to_group(&"mob_blast_threats")
 	var shape := CircleShape2D.new()
-	shape.radius = 10.0
+	shape.radius = COLLISION_RADIUS
 	var collider := CollisionShape2D.new()
 	collider.shape = shape
 	add_child(collider)
@@ -53,7 +80,7 @@ func _ready() -> void:
 	if cannonball:
 		art.texture = CANNON_ART
 		art.scale = Vector2.ONE * 0.68
-	elif is_instance_valid(enemy_player):
+	elif loot_bomb or is_instance_valid(enemy_player):
 		for column in range(4):
 			var frame := AtlasTexture.new()
 			frame.atlas = MOB_ART
@@ -66,34 +93,47 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	var flight_step := delta * speed_scale
-	fuse -= flight_step
-	if fuse <= 0.0:
-		_explode()
-		return
-	velocity.y += (210.0 if cannonball else GRAVITY) * flight_step
+	var flight_step := minf(delta, fuse - age) * speed_scale
+	age += delta
+	var acceleration := Vector2.ZERO if cannonball or loot_bomb else Vector2.DOWN * GRAVITY
+	var motion := (velocity + acceleration * flight_step * 0.5) * flight_step
+	velocity += acceleration * flight_step
 	if mob_frames.is_empty():
 		art.rotation += velocity.x * flight_step * 0.023
 	else:
-		art.texture = mob_frames[int(maxf(0.0, 1.05 - fuse) * 13.0) % mob_frames.size()]
-	var collision := move_and_collide(velocity * flight_step)
-	if collision:
-		if cannonball:
-			_explode()
-		else:
-			velocity = velocity.bounce(collision.get_normal()) * 0.43
+		art.texture = mob_frames[int(age * 13.0) % mob_frames.size()]
+	if loot_bomb:
+		art.modulate = Color.WHITE.lerp(Color("#ff7045"), absf(sin(age * 22.0)) * age)
+	if not motion.is_zero_approx():
+		var collision := move_and_collide(motion)
+		if collision:
+			if cannonball:
+				var body := collision.get_collider() as Node
+				if is_instance_valid(body) and body.is_in_group(&"destructible_cover"):
+					body.take_hit(collision.get_position(), 1 if velocity.x > 0.0 else -1)
+				velocity = Vector2.ZERO
+			else:
+				velocity = velocity.bounce(collision.get_normal()) * 0.43
+	if age >= fuse:
+		_explode()
 
 
 func _explode() -> void:
-	if is_instance_valid(enemy_player):
+	var has_player_target := is_instance_valid(enemy_player)
+	var blast_center := global_position
+	var space := get_world_2d().direct_space_state
+	if has_player_target and _blast_reaches(space, enemy_player.global_position + Vector2(0.0, -51.0)):
 		var attacker_position := shooter.global_position if is_instance_valid(shooter) else firing_position
 		enemy_player.take_blast(
-			global_position, 85.0 if cannonball else BLAST_RADIUS, cannonball, ENEMY_BLAST_DAMAGE, attacker_position
+			blast_center, 85.0 if cannonball else BLAST_RADIUS, cannonball, ENEMY_BLAST_DAMAGE, attacker_position
 		)
-	else:
+	if not has_player_target or loot_bomb:
 		var radius := BLAST_RADIUS * size_scale
-		get_tree().call_group(&"practice_targets", &"take_blast", global_position, radius)
-		get_tree().call_group(&"enemy_mobs", &"take_blast", global_position, radius, PLAYER_BLAST_DAMAGE)
+		get_tree().call_group(&"practice_targets", &"take_blast", blast_center, radius)
+		for mob in get_tree().get_nodes_in_group(&"enemy_mobs"):
+			var center: Vector2 = mob.global_position + Vector2(0.0, -46.0)
+			if center.distance_squared_to(blast_center) <= radius * radius and _blast_reaches(space, center):
+				mob.take_blast(blast_center, radius, PLAYER_BLAST_DAMAGE)
 
 	var frames := SpriteFrames.new()
 	frames.set_animation_speed(&"default", 20.0)
@@ -102,10 +142,14 @@ func _explode() -> void:
 		frames.add_frame(&"default", texture)
 	var effect := AnimatedSprite2D.new()
 	effect.sprite_frames = frames
-	effect.position = position + Vector2(0.0, -44.0 * size_scale)
+	effect.position = position
 	effect.scale = Vector2.ONE * size_scale
 	effect.z_index = 5
 	effect.animation_finished.connect(effect.queue_free)
 	get_parent().add_child(effect)
 	effect.play()
 	queue_free()
+
+
+func _blast_reaches(space: PhysicsDirectSpaceState2D, target: Vector2) -> bool:
+	return space.intersect_ray(PhysicsRayQueryParameters2D.create(global_position, target, Cover.LAYER)).is_empty()

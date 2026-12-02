@@ -157,9 +157,9 @@ horizontal_alignment = 1
 vertical_alignment = 1
 
 [node name="Modes" type="HBoxContainer" parent="Difficulty"]
-offset_left = 307.0
+offset_left = 144.0
 offset_top = 261.0
-offset_right = 973.0
+offset_right = 1136.0
 offset_bottom = 441.0
 theme_override_constants/separation = 22
 alignment = 1
@@ -239,6 +239,45 @@ mouse_filter = 2
 theme_override_colors/font_color = Color(1, 0.9, 0.81, 1)
 theme_override_font_sizes/font_size = 19
 text = "Mob pisau, peluru pistol, dan\nbola meriam 2× lebih cepat"
+horizontal_alignment = 1
+vertical_alignment = 1
+autowrap_mode = 2
+
+[node name="HardMode" type="Button" parent="Difficulty/Modes"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(316, 174)
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_styles/normal = SubResource("Card")
+theme_override_styles/hover = SubResource("SelectedCard")
+theme_override_styles/pressed = SubResource("SelectedCard")
+theme_override_styles/hover_pressed = SubResource("SelectedCard")
+toggle_mode = true
+button_group = SubResource("ModeGroup")
+
+[node name="Title" type="Label" parent="Difficulty/Modes/HardMode"]
+anchor_right = 1.0
+offset_top = 28.0
+offset_bottom = 78.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 0.83, 0.63, 1)
+theme_override_fonts/font = SubResource("TitleFont")
+theme_override_font_sizes/font_size = 35
+text = "Hard"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Details" type="Label" parent="Difficulty/Modes/HardMode"]
+anchor_right = 1.0
+offset_left = 24.0
+offset_top = 88.0
+offset_right = -24.0
+offset_bottom = 148.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 0.9, 0.81, 1)
+theme_override_font_sizes/font_size = 19
+text = "Mob menghindar, menjaga jarak,\ndan mencari celah serang"
 horizontal_alignment = 1
 vertical_alignment = 1
 autowrap_mode = 2

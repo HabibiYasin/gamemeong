@@ -1,5 +1,8 @@
 extends Node2D
 
+const Cover := preload("res://scripts/cover.gd")
+const Difficulty := preload("res://scripts/difficulty.gd")
+const Dynamite := preload("res://scripts/dynamite.gd")
 const Mob := preload("res://scripts/mob.gd")
 const Pickup := preload("res://scripts/pickup.gd")
 const Upgrades := preload("res://scripts/upgrades.gd")
@@ -18,15 +21,20 @@ const SHOP_STAGES := [5, 9]
 const COMBAT_WIDTH := 3900
 const SHOP_WIDTH := 1280
 const FLOOR_Y := 615
+const GOLD_PER_STAGE := 3
+const BARREL_GOLD_CHANCE := 20
+const PLATFORM_CRATE_SLOTS := [1, 4]
 const WAVE_COUNT := 3
 const WAVE_PROMPT_DURATION := 1.0
 const SPAWN_DISTANCE := 710.0
 const MOB_SPACING := 155.0
 const SPAWN_JITTER := 48.0
+const PLATFORM_SPAWN_MARGIN := 36.0
+const RANGED_PLATFORM_MIN_DISTANCE := 400.0
 const ALL_MOBS := [Mob.Kind.PISTOL, Mob.Kind.KNIFE, Mob.Kind.DYNAMITE, Mob.Kind.CANNON]
 
 @onready var area_label: Label = %AreaTitle
-@onready var enemy_count: Label = %EnemyCount
+@onready var gold_count: Label = %GoldCount
 @onready var wave_banner: Label = %WaveBanner
 @onready var health_hearts: HBoxContainer = %HealthHearts
 @onready var life_portrait: TextureRect = %LifePortrait
@@ -41,9 +49,10 @@ const ALL_MOBS := [Mob.Kind.PISTOL, Mob.Kind.KNIFE, Mob.Kind.DYNAMITE, Mob.Kind.
 @onready var stage_background: Node2D = $StageBackground
 
 var stage_number := 1
-var medium_mode := false
+var difficulty_mode := Difficulty.Mode.EASY
 var first_combat_background := -1
 var spare_lives := STARTING_LIVES - 1
+var gold := 0
 var level_width := COMBAT_WIDTH
 var pending_mobs: Array[Mob.Kind] = []
 var wave_number := 0
@@ -59,8 +68,8 @@ var platforms: Array[Rect2] = []
 
 
 func _ready() -> void:
-	medium_mode = get_tree().get_meta(&"medium_mode", false)
-	var stage_name := "Medium" if medium_mode else "Easy"
+	difficulty_mode = Difficulty.current(get_tree()) as Difficulty.Mode
+	var stage_name: String = Difficulty.NAMES[difficulty_mode]
 	var mob_count := 15
 	var background_theme: int
 	if first_combat_background < 0:
@@ -90,10 +99,12 @@ func _ready() -> void:
 	if mob_count > 0:
 		gate = _add_terrain(Rect2(level_width - 55, -500, 22, FLOOR_Y + 500))
 		_add_platforms()
+		_add_cover()
 		for index in mob_count:
 			pending_mobs.append(ALL_MOBS[index % ALL_MOBS.size()])
 		pending_mobs.shuffle()
 		_start_wave_intro()
+	_add_stage_gold()
 
 	var head := AtlasTexture.new()
 	head.atlas = player.OYEN if player.is_oyen else player.GREY
@@ -110,7 +121,7 @@ func _ready() -> void:
 	upgrade_choice.chosen.connect(_on_upgrade_chosen)
 	_update_health(player.health)
 	_update_dynamite(player.dynamite_stock)
-	_update_status()
+	_update_gold()
 	_update_camera()
 	camera.reset_smoothing()
 
@@ -143,12 +154,14 @@ func _advance_stage() -> void:
 	next_stage.stage_number = stage_number + 1
 	next_stage.first_combat_background = first_combat_background
 	next_stage.spare_lives = spare_lives
+	next_stage.gold = gold
 	var next_player := next_stage.get_node(^"World/Player")
 	next_player.health = player.health
 	next_player.dynamite_stock = player.dynamite_stock
 	next_player.upgrade_levels = player.upgrade_levels.duplicate()
 	next_player.shield_cooldown = player.shield_cooldown
 	next_player.double_jump_cooldown = player.double_jump_cooldown
+	next_player.slide_cooldown = player.slide_cooldown
 	next_player.respawn_blink_left = player.respawn_blink_left
 	get_tree().change_scene_to_node(next_stage)
 
@@ -156,9 +169,75 @@ func _advance_stage() -> void:
 func _add_platforms() -> void:
 	for slot in range(6):
 		var x := 400.0 + slot * 530.0 + randf_range(0.0, 235.0)
-		var platform := Rect2(x, randf_range(468.0, 532.0), randf_range(140.0, 225.0), 17.0)
+		var holds_crate := slot in PLATFORM_CRATE_SLOTS
+		var y := randf_range(468.0, 508.0 if holds_crate else 532.0)
+		var width := randf_range(200.0 if holds_crate else 140.0, 225.0)
+		var platform := Rect2(x, y, width, 17.0)
 		platforms.append(platform)
 		_add_terrain(platform, true)
+
+
+func _add_cover() -> void:
+	var left_edge := 205.0
+	var has_ground_crate := false
+	for index in range(platforms.size() + 1):
+		var has_platform := index < platforms.size()
+		var right_edge := platforms[index].position.x if has_platform else level_width - 160.0
+		if right_edge - left_edge >= 146.0:
+			var center := (left_edge + right_edge) * 0.5 + randf_range(-34.0, 34.0)
+			var x := clampf(center, left_edge + 57.0, right_edge - 57.0)
+			var is_barrel := index % 2 == 0 and (has_platform or has_ground_crate)
+			_spawn_cover(Vector2(x, FLOOR_Y), is_barrel)
+			has_ground_crate = has_ground_crate or not is_barrel
+		if has_platform:
+			left_edge = platforms[index].end.x
+	for slot: int in PLATFORM_CRATE_SLOTS:
+		var platform := platforms[slot]
+		var inset := Cover.CRATE_WIDTH * 0.5 + 4.0
+		var x := platform.position.x + inset if randf() < 0.5 else platform.end.x - inset
+		_spawn_cover(Vector2(x, platform.position.y), false)
+
+
+func _spawn_cover(at: Vector2, is_barrel: bool) -> void:
+	var cover := Cover.new()
+	cover.position = at
+	cover.is_barrel = is_barrel
+	if is_barrel:
+		cover.destroyed.connect(_drop_barrel_loot)
+	world.add_child(cover)
+
+
+func _add_stage_gold() -> void:
+	for index in GOLD_PER_STAGE:
+		var x := level_width * float(index + 1) / (GOLD_PER_STAGE + 1)
+		var surface_y := float(FLOOR_Y)
+		if not platforms.is_empty():
+			var slot := roundi(float(index) / (GOLD_PER_STAGE - 1) * (platforms.size() - 1))
+			var platform := platforms[slot]
+			x = platform.get_center().x
+			if index == 1:
+				surface_y = platform.position.y
+		_spawn_pickup(Pickup.Kind.GOLD, Vector2(x, surface_y - 28.0))
+
+
+func _drop_barrel_loot(at: Vector2) -> void:
+	var roll := randi_range(1, 100)
+	var drop_position := world.to_local(at) + Vector2(0.0, -28.0)
+	if roll <= BARREL_GOLD_CHANCE:
+		_spawn_pickup(Pickup.Kind.GOLD, drop_position)
+	elif roll <= 50:
+		return
+	elif roll <= 60:
+		_spawn_pickup(Pickup.Kind.LIFE, drop_position)
+	elif roll <= 70:
+		_spawn_pickup(Pickup.Kind.DYNAMITE, drop_position)
+	else:
+		var bomb := Dynamite.new()
+		bomb.loot_bomb = true
+		bomb.fuse = 1.0
+		bomb.enemy_player = player
+		bomb.position = drop_position
+		world.add_child(bomb)
 
 
 func _start_wave_intro() -> void:
@@ -185,14 +264,16 @@ func _spawn_wave() -> void:
 	var direction := 1.0 if player.position.x + farthest_spawn <= level_width - 110.0 else -1.0
 	var dynamite_index := randi_range(0, wave_size - 1)
 	var health_index := (dynamite_index + randi_range(1, wave_size - 1)) % wave_size
+	var available_platforms := platforms.duplicate()
 	for index in wave_size:
 		var mob := Mob.new()
 		mob.kind = pending_mobs.pop_back()
 		wave_remaining += 1
 		mob.player = player
-		mob.difficulty_speed = 2.0 if medium_mode else 1.0
+		mob.difficulty_speed = Difficulty.ENEMY_SPEEDS[difficulty_mode]
+		mob.hard_mode = difficulty_mode == Difficulty.Mode.HARD
 		var distance := SPAWN_DISTANCE + index * MOB_SPACING + randf_range(-SPAWN_JITTER, SPAWN_JITTER)
-		mob.position = Vector2(player.position.x + distance * direction, FLOOR_Y)
+		mob.position = _mob_spawn_position(distance, direction, mob.kind, available_platforms)
 		var drop_kind := Pickup.Kind.NONE
 		if index == dynamite_index:
 			drop_kind = Pickup.Kind.DYNAMITE
@@ -200,23 +281,101 @@ func _spawn_wave() -> void:
 			drop_kind = Pickup.Kind.HEALTH
 		mob.defeated.connect(_on_mob_defeated.bind(mob, drop_kind))
 		world.add_child(mob)
-	_update_status()
+
+
+func _mob_spawn_position(
+	distance: float, direction: float, kind: Mob.Kind, available_platforms: Array[Rect2]
+) -> Vector2:
+	var ground_x := player.position.x + distance * direction
+	var uses_explosives := kind == Mob.Kind.DYNAMITE or kind == Mob.Kind.CANNON
+	var platform_chance := 0.65 if uses_explosives else 0.12
+	if randf() >= platform_chance:
+		return _clear_ground_position(ground_x, direction)
+
+	var min_distance := RANGED_PLATFORM_MIN_DISTANCE if uses_explosives else distance - MOB_SPACING
+	var max_distance := Mob.ATTACK_RANGES[kind] - 20.0 if uses_explosives else distance + MOB_SPACING
+	var near_x := player.position.x + min_distance * direction
+	var far_x := player.position.x + max_distance * direction
+	var best_platform := Rect2()
+	var best_position := Vector2.ZERO
+	var best_distance := INF
+	var covers := get_tree().get_nodes_in_group(&"arena_cover")
+	for platform in available_platforms:
+		var left := maxf(minf(near_x, far_x), platform.position.x + PLATFORM_SPAWN_MARGIN)
+		var right := minf(maxf(near_x, far_x), platform.end.x - PLATFORM_SPAWN_MARGIN)
+		for cover: Cover in covers:
+			if cover.position.y != platform.position.y or not platform.has_point(cover.position):
+				continue
+			var clearance := cover.body_size.x * 0.5 + 23.0
+			if cover.position.x < platform.get_center().x:
+				left = maxf(left, cover.position.x + clearance)
+			else:
+				right = minf(right, cover.position.x - clearance)
+		if left > right:
+			continue
+		var spawn_x := clampf(ground_x, left, right)
+		var shift := absf(spawn_x - ground_x)
+		if shift < best_distance:
+			best_distance = shift
+			best_platform = platform
+			best_position = Vector2(spawn_x, platform.position.y - 2.0)
+	if best_platform.has_area():
+		available_platforms.erase(best_platform)
+		return best_position
+	return _clear_ground_position(ground_x, direction)
+
+
+func _clear_ground_position(x: float, direction: float) -> Vector2:
+	var covers := get_tree().get_nodes_in_group(&"arena_cover")
+	if direction < 0.0:
+		covers.reverse()
+	for cover: Cover in covers:
+		if cover.position.y != FLOOR_Y or cover.is_queued_for_deletion():
+			continue
+		var clearance := cover.body_size.x * 0.5 + 23.0
+		if absf(x - cover.position.x) < clearance:
+			x = cover.position.x + clearance * direction
+	return Vector2(x, FLOOR_Y)
+
+
+func _spawn_pickup(kind: Pickup.Kind, at: Vector2) -> void:
+	var pickup := Pickup.new()
+	pickup.kind = kind
+	pickup.player = player
+	pickup.position = at
+	if kind == Pickup.Kind.LIFE:
+		pickup.life_collected.connect(_add_life)
+	elif kind == Pickup.Kind.GOLD:
+		pickup.gold_collected.connect(_add_gold)
+	world.add_child(pickup)
+
+
+func _add_life() -> void:
+	spare_lives += 1
+	_update_lives()
+
+
+func _add_gold() -> void:
+	gold += 1
+	_update_gold()
+
+
+func _update_gold() -> void:
+	gold_count.text = "%d$" % gold
 
 
 func _on_mob_defeated(mob: CharacterBody2D, drop_kind: Pickup.Kind) -> void:
+	_add_gold()
 	if drop_kind != Pickup.Kind.NONE:
-		var pickup := Pickup.new()
-		pickup.kind = drop_kind
-		pickup.player = player
-		pickup.position = Vector2(mob.position.x, FLOOR_Y - 24.0)
-		world.add_child(pickup)
+		var direction := -1.0 if player.position.x < mob.position.x else 1.0
+		var drop_position := _clear_ground_position(mob.position.x, direction) + Vector2(0.0, -24.0)
+		_spawn_pickup(drop_kind, drop_position)
 	wave_remaining -= 1
 	if remaining == 0:
 		choosing_upgrade = true
 		_present_upgrade.call_deferred()
 	elif wave_remaining == 0:
 		_start_wave_intro()
-	_update_status()
 
 
 func _present_upgrade() -> void:
@@ -241,20 +400,6 @@ func _open_exit() -> void:
 	choosing_upgrade = false
 	gate.set_deferred(&"disabled", true)
 	queue_redraw()
-	_update_status()
-
-
-func _update_status() -> void:
-	if choosing_upgrade:
-		enemy_count.text = "Pilih upgrade"
-	elif wave_remaining > 0:
-		enemy_count.text = "Gel. %d/%d · %d mob" % [wave_number, WAVE_COUNT, wave_remaining]
-	elif not pending_mobs.is_empty():
-		enemy_count.text = "Gel. %d/%d segera" % [wave_number + 1, WAVE_COUNT]
-	elif stage_number in SHOP_STAGES:
-		enemy_count.text = "Toko kosong  →"
-	else:
-		enemy_count.text = "Jalur terbuka  →"
 
 
 func _update_camera() -> void:
@@ -328,6 +473,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _add_terrain(bounds: Rect2, one_way: bool = false) -> CollisionShape2D:
 	var terrain := StaticBody2D.new()
 	terrain.position = bounds.get_center()
+	terrain.collision_layer = 16 if one_way else 1
 	terrain.collision_mask = 0
 	var shape := RectangleShape2D.new()
 	shape.size = bounds.size

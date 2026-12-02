@@ -9,7 +9,7 @@ height = 102.0
 
 [node name="Player" type="CharacterBody2D"]
 collision_layer = 4
-collision_mask = 1
+collision_mask = 49
 floor_snap_length = 5.0
 script = ExtResource("1")
 
