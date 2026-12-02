@@ -20,6 +20,8 @@ const PLAYER_BLAST_DAMAGE := 2
 const ENEMY_BLAST_DAMAGE := 2
 const GRAVITY := 1450.0
 const CANNON_GRAVITY := 760.0
+const CANNON_COLLISION_MASK := 1 | 4 | 16 | Cover.LAYER
+const CANNON_MAX_LIFETIME := 8.0
 const COLLISION_RADIUS := 10.0
 const MIN_FUSE := 0.5
 const MAX_FUSE := 1.5
@@ -31,7 +33,6 @@ var enemy_player: Node2D
 var shooter: Node2D
 var firing_position := Vector2.INF
 var cannonball := false
-var cannon_hit_barrel := false
 var loot_bomb := false
 var size_scale := 1.0
 var speed_scale := 1.0
@@ -63,7 +64,7 @@ static func clear_muzzle(space: PhysicsDirectSpaceState2D, origin: Vector2, muzz
 
 func _ready() -> void:
 	collision_layer = 0
-	collision_mask = (5 if cannonball else 1) | Cover.LAYER
+	collision_mask = CANNON_COLLISION_MASK if cannonball else (1 | Cover.LAYER)
 	z_index = 4
 	if is_instance_valid(enemy_player) and not loot_bomb:
 		add_to_group(&"enemy_projectiles")
@@ -95,7 +96,7 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	var flight_step := minf(delta, fuse - age) * speed_scale
+	var flight_step := (delta if cannonball else minf(delta, fuse - age)) * speed_scale
 	age += delta
 	var gravity := CANNON_GRAVITY if cannonball else GRAVITY
 	var acceleration := Vector2.ZERO if loot_bomb else Vector2.DOWN * gravity
@@ -112,16 +113,15 @@ func _physics_process(delta: float) -> void:
 		if collision:
 			if cannonball:
 				var body := collision.get_collider() as Node
-				if is_instance_valid(enemy_player) and body == enemy_player:
-					_explode()
-					return
-				if not cannon_hit_barrel and is_instance_valid(body) and body.is_in_group(&"destructible_cover"):
-					cannon_hit_barrel = true
+				if is_instance_valid(body) and body.is_in_group(&"destructible_cover"):
 					body.take_hit(collision.get_position(), 1 if velocity.x > 0.0 else -1)
-				velocity = Vector2.ZERO
-			else:
-				velocity = velocity.bounce(collision.get_normal()) * 0.43
-	if age >= fuse:
+				_explode()
+				return
+			velocity = velocity.bounce(collision.get_normal()) * 0.43
+	if cannonball:
+		if age >= CANNON_MAX_LIFETIME:
+			queue_free()
+	elif age >= fuse:
 		_explode()
 
 

@@ -47,7 +47,7 @@ const SHIELD_COOLDOWN := 10.0
 const SHOT_INTERVAL := 0.24
 const OYEN_SHOT_INTERVAL := SHOT_INTERVAL / 0.50
 const SHOT_POSE_DURATION := 0.20
-const HIT_INVULNERABILITY_DURATION := 1.0
+const HIT_INVULNERABILITY_DURATION := 2.0
 const HIT_FLASH_COLOR := Color("#ff5353")
 const DEATH_BLINK_DURATION := 2.0
 const HIDDEN_DURATION := 1.0
@@ -165,6 +165,8 @@ func _physics_process(delta: float) -> void:
 	slide_cooldown = maxf(slide_cooldown - delta, 0.0)
 	if hit_cooldown > 0.0:
 		hit_cooldown = maxf(hit_cooldown - delta, 0.0)
+		if is_zero_approx(hit_cooldown):
+			hit_cooldown = 0.0
 		_update_hit_flash()
 	if health <= 0:
 		if not is_on_floor():

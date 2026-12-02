@@ -31,17 +31,20 @@ const COMBAT_WAVES: Dictionary[int, Vector2i] = {
 	7: Vector2i(3, 4),
 	8: Vector2i(3, 4),
 }
-const COMBAT_WIDTH := 3900
+const COMBAT_WIDTH := 1950
 const TOWN_WIDTH := 1280
 const FLOOR_Y := 615
 const ROOM_FLOOR_MARGIN := 8
 const GOLD_PER_STAGE := 3
 const BARREL_GOLD_CHANCE := 20
-const PLATFORM_CRATE_SLOTS := [1, 4]
+const PLATFORM_COUNT := 3
+const PLATFORM_CRATE_SLOTS := [2]
 const WAVE_PROMPT_DURATION := 1.0
-const SPAWN_DISTANCE := 710.0
-const MOB_SPACING := 155.0
-const SPAWN_JITTER := 48.0
+const SPAWN_DISTANCE := 435.0
+const BOSS_SPAWN_DISTANCE := 710.0
+const MOB_SPACING := 110.0
+const SPAWN_JITTER := 24.0
+const GROUND_SPAWN_GAP := 48.0
 const PLATFORM_SPAWN_MARGIN := 36.0
 const RANGED_PLATFORM_MIN_DISTANCE := 400.0
 const ALL_MOBS := [Mob.Kind.PISTOL, Mob.Kind.KNIFE, Mob.Kind.DYNAMITE, Mob.Kind.CANNON]
@@ -188,8 +191,8 @@ func _advance_stage() -> void:
 
 
 func _add_platforms() -> void:
-	for slot in range(6):
-		var x := 400.0 + slot * 530.0 + randf_range(0.0, 235.0)
+	for slot in PLATFORM_COUNT:
+		var x := 370.0 + slot * 460.0 + randf_range(0.0, 70.0)
 		var holds_crate := slot in PLATFORM_CRATE_SLOTS
 		var y := randf_range(468.0, 508.0 if holds_crate else 532.0)
 		var width := randf_range(200.0 if holds_crate else 140.0, 225.0)
@@ -285,11 +288,15 @@ func _spawn_wave() -> void:
 	var dynamite_index := randi_range(0, mobs_per_wave - 1)
 	var health_index := (dynamite_index + randi_range(1, mobs_per_wave - 1)) % mobs_per_wave
 	var available_platforms := platforms.duplicate()
+	var next_ground_distance := 0.0
 	for index in mobs_per_wave:
 		var mob := _create_mob(pending_mobs.pop_back())
 		wave_remaining += 1
 		var distance := SPAWN_DISTANCE + index * MOB_SPACING + randf_range(-SPAWN_JITTER, SPAWN_JITTER)
+		distance = maxf(distance, next_ground_distance)
 		mob.position = _mob_spawn_position(distance, direction, mob.kind, available_platforms)
+		if mob.position.y == FLOOR_Y:
+			next_ground_distance = absf(mob.position.x - player.position.x) + GROUND_SPAWN_GAP
 		var drop_kind := Pickup.Kind.NONE
 		if index == dynamite_index:
 			drop_kind = Pickup.Kind.DYNAMITE
@@ -304,6 +311,7 @@ func _create_mob(kind: Mob.Kind) -> Mob:
 	mob.kind = kind
 	mob.player = player
 	mob.difficulty_speed = Difficulty.ENEMY_SPEEDS[difficulty_mode]
+	mob.easy_mode = difficulty_mode == Difficulty.Mode.EASY
 	mob.hard_mode = difficulty_mode == Difficulty.Mode.HARD
 	return mob
 
@@ -311,7 +319,7 @@ func _create_mob(kind: Mob.Kind) -> Mob:
 func _spawn_boss() -> void:
 	var boss := _create_mob(Mob.Kind.CANNON)
 	boss.is_boss = true
-	boss.position = _clear_ground_position(player.position.x + SPAWN_DISTANCE, 1.0)
+	boss.position = _clear_ground_position(player.position.x + BOSS_SPAWN_DISTANCE, 1.0)
 	boss.defeated.connect(_on_boss_defeated.bind(boss))
 	wave_remaining = 1
 	world.add_child(boss)
