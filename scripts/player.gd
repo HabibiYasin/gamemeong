@@ -13,8 +13,8 @@ const Upgrades := preload("res://scripts/upgrades.gd")
 const GREY := preload("res://Assets/Character/Main/Grey full.png")
 const OYEN := preload("res://Assets/Character/Main/Oyen full.png")
 const THROW_ATLAS := preload("res://Assets/Character/Main/Grey throw dynamite.png")
-const GREY_SLIDE := preload("res://Assets/Character/Main/Grey’s Slide.png")
-const OYEN_SLIDE := preload("res://Assets/Character/Main/Oyen's slide.png")
+const GREY_SLIDE := preload("res://Assets/Character/Main/Grey's sliding.png")
+const OYEN_SLIDE := preload("res://Assets/Character/Main/Oyen's sliding.png")
 const GREY_AIM := [
 	preload("res://Assets/Character/Main/Four-frame grey cowboy cat firing skyward-2.png"),
 	preload("res://Assets/Character/Main/Grey cowboy cat firing downward-4.png"),
@@ -30,7 +30,9 @@ const OYEN_AIM := [
 const AIM_FLOORS_GREY := [624, 623, 624, 647]
 const AIM_FLOORS_OYEN := [635, 610, 657, 647]
 const FRAME_SIZE := Vector2i(237, 222)
-const SLIDE_FRAME_SIZE := Vector2i(543, 724)
+const SLIDE_FRAME_SIZE := Vector2i(512, 512)
+const SLIDE_COLUMNS := 3
+const SLIDE_ROWS := 2
 const PLAYER_COLLISION_LAYER := 3
 const SPEED := 335.0
 const ACCELERATION := 2500.0
@@ -90,8 +92,7 @@ func _ready() -> void:
 	_add_animation(frames, &"throw", 724 if not is_oyen else 1099, [0, 1, 2, 3], 12.0, false)
 	_add_animation(frames, &"hurt", 1141 if not is_oyen else 1320, [0, 1, 2, 3], 16.0, false)
 	_add_animation(frames, &"fall_down", 1628 if not is_oyen else 1767, [0, 1, 2, 3], 9.0, false)
-	var slide_atlas := OYEN_SLIDE if is_oyen else GREY_SLIDE
-	_add_frames(frames, &"slide", slide_atlas, SLIDE_FRAME_SIZE, SLIDE_FRAME_SIZE.y, [0, 1, 2, 3], 4.0 / SLIDE_DURATION, false)
+	_add_slide_animation(frames)
 	var aim_atlases := OYEN_AIM if is_oyen else GREY_AIM
 	for index in aim_atlases.size():
 		var pose_columns: Array[int] = [1]
@@ -141,6 +142,20 @@ func _add_frames(
 		frame.region = Rect2i(frame_origin, Vector2i(width, size.y))
 		frame.filter_clip = true
 		frames.add_frame(animation, frame)
+
+
+func _add_slide_animation(frames: SpriteFrames) -> void:
+	var atlas := OYEN_SLIDE if is_oyen else GREY_SLIDE
+	frames.add_animation(&"slide")
+	frames.set_animation_speed(&"slide", SLIDE_COLUMNS * SLIDE_ROWS / SLIDE_DURATION)
+	frames.set_animation_loop(&"slide", false)
+	for row in SLIDE_ROWS:
+		for column in SLIDE_COLUMNS:
+			var frame := AtlasTexture.new()
+			frame.atlas = atlas
+			frame.region = Rect2i(Vector2i(column, row) * SLIDE_FRAME_SIZE, SLIDE_FRAME_SIZE)
+			frame.filter_clip = true
+			frames.add_frame(&"slide", frame)
 
 
 func _physics_process(delta: float) -> void:
@@ -222,8 +237,8 @@ func _start_slide() -> void:
 	coyote_time = JUMP_GRACE
 	air_jump_available = true
 	set_collision_layer_value(PLAYER_COLLISION_LAYER, false)
-	var scale_factor := 0.24 if is_oyen else 0.29
-	var floor_y := 619.0 if is_oyen else 597.0
+	var scale_factor := 0.335 if is_oyen else 0.345
+	var floor_y := 466.0 if is_oyen else 458.0
 	sprite.scale = Vector2.ONE * scale_factor
 	sprite.position.y = (SLIDE_FRAME_SIZE.y * 0.5 - floor_y) * scale_factor
 	sprite.play(&"slide")

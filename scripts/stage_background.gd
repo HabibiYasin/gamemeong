@@ -15,11 +15,8 @@ const STAGE_TINTS: Array[Color] = [
 	Color("#d5e5ff"),
 ]
 
-var start_offset := 0.0
-
-
 func build(theme: int, stage: int) -> void:
-	start_offset = -fposmod((stage - 1) * 173.0, TILE_SIZE.x)
+	var start_offset := -fposmod((stage - 1) * 173.0, TILE_SIZE.x)
 	for index in SCROLL_SPEEDS.size():
 		var layer_number := SCROLL_SPEEDS.size() - index
 		var texture := _load_layer(theme, layer_number)
@@ -41,9 +38,14 @@ func build(theme: int, stage: int) -> void:
 		add_child(layer)
 
 
-func scroll_shop(player_x: float) -> void:
-	for layer: Parallax2D in get_children():
-		layer.scroll_offset.x = start_offset - player_x * layer.scroll_scale.x * 0.24
+func build_room(texture: Texture2D, bottom: float) -> void:
+	var sprite := Sprite2D.new()
+	var scale_factor := TILE_SIZE.x / texture.get_width()
+	sprite.texture = texture
+	sprite.centered = false
+	sprite.scale = Vector2.ONE * scale_factor
+	sprite.position.y = bottom - texture.get_height() * scale_factor
+	add_child(sprite)
 
 
 func _load_layer(theme: int, layer: int) -> Texture2D:

@@ -39,6 +39,9 @@ const FALL_DOWN_EDGES := [
 const ATTACK_FLOORS := [[333, 318], [338, 330], [333, 327], [277, 275]]
 const MAX_HEALTH_BY_KIND: Array[float] = [3.0, 3.0, 4.5, 6.0]
 const HEALTH_BAR := Rect2(-26.0, -131.0, 52.0, 7.0)
+const BOSS_HEALTH := 18.0
+const BOSS_ATTACK_INTERVAL := 1.45
+const BOSS_HEALTH_BAR := Rect2(-49.0, -131.0, 98.0, 10.0)
 
 enum Kind { PISTOL, KNIFE, DYNAMITE, CANNON }
 
@@ -46,7 +49,9 @@ var kind := Kind.PISTOL
 var player: CharacterBody2D
 var difficulty_speed := 1.0
 var hard_mode := false
-var health := MAX_HEALTH_BY_KIND[Kind.PISTOL]
+var is_boss := false
+var max_health := MAX_HEALTH_BY_KIND[Kind.PISTOL]
+var health := max_health
 var facing := -1
 var cooldown := 0.5
 var attacking := false
@@ -65,7 +70,8 @@ var crate_cover_left := 0.0
 
 
 func _ready() -> void:
-	health = MAX_HEALTH_BY_KIND[kind]
+	max_health = BOSS_HEALTH if is_boss else MAX_HEALTH_BY_KIND[kind]
+	health = max_health
 	collision_layer = 8
 	collision_mask = 17 | Cover.LAYER
 	floor_snap_length = 5.0
@@ -187,7 +193,7 @@ func _physics_process(delta: float) -> void:
 		var backing_off := hard_mode and clear_shot and has_footing and _should_back_off(distance, offset.y)
 		if in_range and clear_shot and not backing_off and cooldown <= 0.0:
 			attacking = true
-			cooldown = ATTACK_INTERVALS[kind]
+			cooldown = BOSS_ATTACK_INTERVAL if is_boss else ATTACK_INTERVALS[kind]
 			released = false
 			var rushing := kind == Kind.KNIFE and distance > 48.0
 			if aims:
@@ -483,6 +489,8 @@ func take_hit(_point: Vector2, _direction: int, damage: int = 1) -> void:
 		return
 	health = maxf(health - damage, 0.0)
 	queue_redraw()
+	if is_boss and health > 0.0:
+		return
 	attacking = false
 	released = false
 	if health == 0:
@@ -503,8 +511,9 @@ func take_blast(center: Vector2, radius: float, damage: int = 1) -> void:
 func _draw() -> void:
 	if health <= 0:
 		return
-	draw_rect(HEALTH_BAR.grow(2.0), Color("#2e2223"))
-	draw_rect(HEALTH_BAR, Color("#703536"))
-	var fill := HEALTH_BAR
-	fill.size.x *= health / MAX_HEALTH_BY_KIND[kind]
-	draw_rect(fill, Color("#f57d67"))
+	var bar := BOSS_HEALTH_BAR if is_boss else HEALTH_BAR
+	draw_rect(bar.grow(2.0), Color("#2e2223"))
+	draw_rect(bar, Color("#703536"))
+	var fill := bar
+	fill.size.x *= health / max_health
+	draw_rect(fill, Color("#ffcf8d") if is_boss else Color("#f57d67"))

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://t3rvsqhwuv7y"
-path="res://.godot/imported/Oyen's slide.png-4ad6f182b65ebf0424f9a28747f0a8f0.ctex"
+uid="uid://5n12sdylyh8d"
+path="res://.godot/imported/Bar.png-8189d203c8937592509bd07ff9f69adb.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://Assets/Character/Main/Oyen's slide.png"
-dest_files=["res://.godot/imported/Oyen's slide.png-4ad6f182b65ebf0424f9a28747f0a8f0.ctex"]
+source_file="res://Assets/Background/Bar.png"
+dest_files=["res://.godot/imported/Bar.png-8189d203c8937592509bd07ff9f69adb.ctex"]
 
 [params]
 

@@ -10,21 +10,34 @@ const FULL_HEART := preload("res://Assets/Effect/Heart/Heart full.png")
 const EMPTY_HEART := preload("res://Assets/Effect/Heart/Hearth empty.png")
 const FULL_DYNAMITE := preload("res://Assets/Weapon/dynamite.png")
 const EMPTY_DYNAMITE := preload("res://Assets/Weapon/dynamite empty.png")
+const BAR_BACKGROUND := preload("res://Assets/Background/Bar.png")
+const HOTEL_BACKGROUND := preload("res://Assets/Background/Hotel.png")
 const MENU := "res://scenes/menu.tscn"
 const CHARACTER_SELECT := "res://scenes/character_select.tscn"
-const SHOP_BACKGROUND := 1
 const BOSS_BACKGROUND := 3
 const COMBAT_BACKGROUNDS: Array[int] = [2, 4]
 const STAGE_COUNT := 10
 const STARTING_LIVES := 3
-const SHOP_STAGES := [5, 9]
+const TOWN_STAGES: Dictionary[int, Dictionary] = {
+	3: { "name": "Bar", "background": BAR_BACKGROUND },
+	6: { "name": "Hotel", "background": HOTEL_BACKGROUND },
+	9: { "name": "Bar", "background": BAR_BACKGROUND },
+}
+const COMBAT_WAVES: Dictionary[int, Vector2i] = {
+	1: Vector2i(2, 3),
+	2: Vector2i(2, 3),
+	4: Vector2i(3, 3),
+	5: Vector2i(3, 3),
+	7: Vector2i(3, 4),
+	8: Vector2i(3, 4),
+}
 const COMBAT_WIDTH := 3900
-const SHOP_WIDTH := 1280
+const TOWN_WIDTH := 1280
 const FLOOR_Y := 615
+const ROOM_FLOOR_MARGIN := 8
 const GOLD_PER_STAGE := 3
 const BARREL_GOLD_CHANCE := 20
 const PLATFORM_CRATE_SLOTS := [1, 4]
-const WAVE_COUNT := 3
 const WAVE_PROMPT_DURATION := 1.0
 const SPAWN_DISTANCE := 710.0
 const MOB_SPACING := 155.0
@@ -55,6 +68,7 @@ var spare_lives := STARTING_LIVES - 1
 var gold := 0
 var level_width := COMBAT_WIDTH
 var pending_mobs: Array[Mob.Kind] = []
+var mobs_per_wave := 0
 var wave_number := 0
 var wave_remaining := 0
 var wave_intro_remaining := 0.0
@@ -70,41 +84,47 @@ var platforms: Array[Rect2] = []
 func _ready() -> void:
 	difficulty_mode = Difficulty.current(get_tree()) as Difficulty.Mode
 	var stage_name: String = Difficulty.NAMES[difficulty_mode]
-	var mob_count := 15
-	var background_theme: int
+	var floor_y := FLOOR_Y
+	var is_town := stage_number in TOWN_STAGES
 	if first_combat_background < 0:
 		first_combat_background = randi_range(0, COMBAT_BACKGROUNDS.size() - 1)
-	if stage_number in SHOP_STAGES:
-		stage_name = "Toko"
-		mob_count = 0
-		level_width = SHOP_WIDTH
-		background_theme = SHOP_BACKGROUND
+	if is_town:
+		var room := TOWN_STAGES[stage_number]
+		stage_name = room.name
+		level_width = TOWN_WIDTH
+		var room_bottom: float = $Interface/Commands.offset_top
+		floor_y = roundi(room_bottom) - ROOM_FLOOR_MARGIN
+		player.position.y = floor_y
+		stage_background.build_room(room.background, room_bottom)
 	elif stage_number == STAGE_COUNT:
 		stage_name = "Boss"
-		background_theme = BOSS_BACKGROUND
+		stage_background.build(BOSS_BACKGROUND, stage_number)
 	else:
 		var combat_index := stage_number - 1
-		for shop_stage: int in SHOP_STAGES:
-			if stage_number > shop_stage:
+		for town_stage: int in TOWN_STAGES:
+			if stage_number > town_stage:
 				combat_index -= 1
-		background_theme = COMBAT_BACKGROUNDS[(first_combat_background + combat_index) % COMBAT_BACKGROUNDS.size()]
-		if stage_number < SHOP_STAGES[0]:
-			mob_count = 10
+		var background_theme := COMBAT_BACKGROUNDS[(first_combat_background + combat_index) % COMBAT_BACKGROUNDS.size()]
+		stage_background.build(background_theme, stage_number)
 	area_label.text = "Stage %d / %d · %s" % [stage_number, STAGE_COUNT, stage_name]
-	stage_background.build(background_theme, stage_number)
 
-	_add_terrain(Rect2(0, FLOOR_Y, level_width, 45))
+	_add_terrain(Rect2(0, floor_y, level_width, 45))
 	_add_terrain(Rect2(-32, -500, 32, 1220))
 	_add_terrain(Rect2(level_width, -500, 32, 1220))
-	if mob_count > 0:
+	if not is_town:
 		gate = _add_terrain(Rect2(level_width - 55, -500, 22, FLOOR_Y + 500))
 		_add_platforms()
 		_add_cover()
-		for index in mob_count:
-			pending_mobs.append(ALL_MOBS[index % ALL_MOBS.size()])
-		pending_mobs.shuffle()
-		_start_wave_intro()
-	_add_stage_gold()
+		if stage_number == STAGE_COUNT:
+			_spawn_boss()
+		else:
+			var waves := COMBAT_WAVES[stage_number]
+			mobs_per_wave = waves.y
+			for index in waves.x * mobs_per_wave:
+				pending_mobs.append(ALL_MOBS[index % ALL_MOBS.size()])
+			pending_mobs.shuffle()
+			_start_wave_intro()
+	_add_stage_gold(floor_y)
 
 	var head := AtlasTexture.new()
 	head.atlas = player.OYEN if player.is_oyen else player.GREY
@@ -134,7 +154,7 @@ func _physics_process(delta: float) -> void:
 		if wave_remaining == 0:
 			_update_wave_intro(delta)
 		return
-	if player.position.x >= level_width - 35.0:
+	if stage_number == STAGE_COUNT or player.position.x >= level_width - 35.0:
 		_advance_stage.call_deferred()
 
 
@@ -207,10 +227,10 @@ func _spawn_cover(at: Vector2, is_barrel: bool) -> void:
 	world.add_child(cover)
 
 
-func _add_stage_gold() -> void:
+func _add_stage_gold(floor_y: int) -> void:
 	for index in GOLD_PER_STAGE:
 		var x := level_width * float(index + 1) / (GOLD_PER_STAGE + 1)
-		var surface_y := float(FLOOR_Y)
+		var surface_y := float(floor_y)
 		if not platforms.is_empty():
 			var slot := roundi(float(index) / (GOLD_PER_STAGE - 1) * (platforms.size() - 1))
 			var platform := platforms[slot]
@@ -258,20 +278,15 @@ func _update_wave_intro(delta: float) -> void:
 
 
 func _spawn_wave() -> void:
-	var wave_size := ceili(float(pending_mobs.size()) / (WAVE_COUNT - wave_number))
 	wave_number += 1
-	var farthest_spawn := SPAWN_DISTANCE + (wave_size - 1) * MOB_SPACING + SPAWN_JITTER
+	var farthest_spawn := SPAWN_DISTANCE + (mobs_per_wave - 1) * MOB_SPACING + SPAWN_JITTER
 	var direction := 1.0 if player.position.x + farthest_spawn <= level_width - 110.0 else -1.0
-	var dynamite_index := randi_range(0, wave_size - 1)
-	var health_index := (dynamite_index + randi_range(1, wave_size - 1)) % wave_size
+	var dynamite_index := randi_range(0, mobs_per_wave - 1)
+	var health_index := (dynamite_index + randi_range(1, mobs_per_wave - 1)) % mobs_per_wave
 	var available_platforms := platforms.duplicate()
-	for index in wave_size:
-		var mob := Mob.new()
-		mob.kind = pending_mobs.pop_back()
+	for index in mobs_per_wave:
+		var mob := _create_mob(pending_mobs.pop_back())
 		wave_remaining += 1
-		mob.player = player
-		mob.difficulty_speed = Difficulty.ENEMY_SPEEDS[difficulty_mode]
-		mob.hard_mode = difficulty_mode == Difficulty.Mode.HARD
 		var distance := SPAWN_DISTANCE + index * MOB_SPACING + randf_range(-SPAWN_JITTER, SPAWN_JITTER)
 		mob.position = _mob_spawn_position(distance, direction, mob.kind, available_platforms)
 		var drop_kind := Pickup.Kind.NONE
@@ -281,6 +296,24 @@ func _spawn_wave() -> void:
 			drop_kind = Pickup.Kind.HEALTH
 		mob.defeated.connect(_on_mob_defeated.bind(mob, drop_kind))
 		world.add_child(mob)
+
+
+func _create_mob(kind: Mob.Kind) -> Mob:
+	var mob := Mob.new()
+	mob.kind = kind
+	mob.player = player
+	mob.difficulty_speed = Difficulty.ENEMY_SPEEDS[difficulty_mode]
+	mob.hard_mode = difficulty_mode == Difficulty.Mode.HARD
+	return mob
+
+
+func _spawn_boss() -> void:
+	var boss := _create_mob(Mob.Kind.CANNON)
+	boss.is_boss = true
+	boss.position = _clear_ground_position(player.position.x + SPAWN_DISTANCE, 1.0)
+	boss.defeated.connect(_on_boss_defeated.bind(boss))
+	wave_remaining = 1
+	world.add_child(boss)
 
 
 func _mob_spawn_position(
@@ -378,6 +411,13 @@ func _on_mob_defeated(mob: CharacterBody2D, drop_kind: Pickup.Kind) -> void:
 		_start_wave_intro()
 
 
+func _on_boss_defeated(boss: Mob) -> void:
+	_add_gold()
+	await boss.tree_exited
+	wave_remaining = 0
+	_open_exit()
+
+
 func _present_upgrade() -> void:
 	if not choosing_upgrade or finished or player.health <= 0 or player.respawn_blink_left > 0.0 or upgrade_choice.visible:
 		return
@@ -404,8 +444,6 @@ func _open_exit() -> void:
 
 func _update_camera() -> void:
 	camera.position = Vector2(clampf(player.position.x + 175.0, 640.0, level_width - 640.0), 360.0)
-	if stage_number in SHOP_STAGES:
-		stage_background.scroll_shop(player.position.x)
 
 
 func _add_resource_icons(row: HBoxContainer, count: int, slot_size: Vector2) -> void:
@@ -486,6 +524,8 @@ func _add_terrain(bounds: Rect2, one_way: bool = false) -> CollisionShape2D:
 
 
 func _draw() -> void:
+	if stage_number in TOWN_STAGES:
+		return
 	draw_rect(Rect2(0, FLOOR_Y, level_width, 45), Color("#624134"))
 	draw_rect(Rect2(0, FLOOR_Y, level_width, 5), Color("#ecad71"))
 	draw_rect(Rect2(0, FLOOR_Y + 5, level_width, 5), Color("#b6764c"))

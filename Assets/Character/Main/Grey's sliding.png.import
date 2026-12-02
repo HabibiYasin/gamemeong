@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dll5f3i66fdur"
-path="res://.godot/imported/Grey’s Slide.png-c6ae86e4367cae4d0aecfe037da7a18f.ctex"
+uid="uid://br01enyyiwdo4"
+path="res://.godot/imported/Grey's sliding.png-39553edae108fb9342edb4c3593c65fc.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://Assets/Character/Main/Grey’s Slide.png"
-dest_files=["res://.godot/imported/Grey’s Slide.png-c6ae86e4367cae4d0aecfe037da7a18f.ctex"]
+source_file="res://Assets/Character/Main/Grey's sliding.png"
+dest_files=["res://.godot/imported/Grey's sliding.png-39553edae108fb9342edb4c3593c65fc.ctex"]
 
 [params]
 
