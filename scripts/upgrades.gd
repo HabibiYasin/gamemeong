@@ -10,7 +10,7 @@ const DATA := {
 	Id.SHIELD: {"name": "Shield", "effect": "Tahan 1 serangan. Pulih 10 detik setelah pecah.", "max_level": 1},
 	Id.BIG_SHOT: {"name": "Big shot", "effect": "Ukuran peluru +100%.", "max_level": 3},
 	Id.DOUBLE_D: {"name": "Double D", "effect": "+1 dinamit per lemparan, dengan jarak berbeda.", "max_level": 1},
-	Id.BIG_D: {"name": "Big D", "effect": "Ukuran dinamit dan radius ledakan +50%.", "max_level": 2},
+	Id.BIG_D: {"name": "Big D", "effect": "Ukuran dinamit dan radius ledakan +100% per level.", "max_level": 2},
 }
 
 

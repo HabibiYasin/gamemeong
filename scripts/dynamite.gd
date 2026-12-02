@@ -19,6 +19,7 @@ const BLAST_RADIUS := 118.0
 const PLAYER_BLAST_DAMAGE := 2
 const ENEMY_BLAST_DAMAGE := 2
 const GRAVITY := 1450.0
+const CANNON_GRAVITY := 760.0
 const COLLISION_RADIUS := 10.0
 const MIN_FUSE := 0.5
 const MAX_FUSE := 1.5
@@ -30,6 +31,7 @@ var enemy_player: Node2D
 var shooter: Node2D
 var firing_position := Vector2.INF
 var cannonball := false
+var cannon_hit_barrel := false
 var loot_bomb := false
 var size_scale := 1.0
 var speed_scale := 1.0
@@ -48,8 +50,8 @@ static func throw_time(offset: Vector2) -> float:
 	return clampf(absf(offset.x) / 550.0, 0.64, 1.10)
 
 
-static func throw_velocity(offset: Vector2, flight_time: float) -> Vector2:
-	return offset / flight_time - Vector2.DOWN * (GRAVITY * flight_time * 0.5)
+static func throw_velocity(offset: Vector2, flight_time: float, gravity: float = GRAVITY) -> Vector2:
+	return offset / flight_time - Vector2.DOWN * (gravity * flight_time * 0.5)
 
 
 static func clear_muzzle(space: PhysicsDirectSpaceState2D, origin: Vector2, muzzle: Vector2) -> Vector2:
@@ -95,7 +97,8 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	var flight_step := minf(delta, fuse - age) * speed_scale
 	age += delta
-	var acceleration := Vector2.ZERO if cannonball or loot_bomb else Vector2.DOWN * GRAVITY
+	var gravity := CANNON_GRAVITY if cannonball else GRAVITY
+	var acceleration := Vector2.ZERO if loot_bomb else Vector2.DOWN * gravity
 	var motion := (velocity + acceleration * flight_step * 0.5) * flight_step
 	velocity += acceleration * flight_step
 	if mob_frames.is_empty():
@@ -109,7 +112,11 @@ func _physics_process(delta: float) -> void:
 		if collision:
 			if cannonball:
 				var body := collision.get_collider() as Node
-				if is_instance_valid(body) and body.is_in_group(&"destructible_cover"):
+				if is_instance_valid(enemy_player) and body == enemy_player:
+					_explode()
+					return
+				if not cannon_hit_barrel and is_instance_valid(body) and body.is_in_group(&"destructible_cover"):
+					cannon_hit_barrel = true
 					body.take_hit(collision.get_position(), 1 if velocity.x > 0.0 else -1)
 				velocity = Vector2.ZERO
 			else:

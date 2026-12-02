@@ -47,6 +47,8 @@ const SHIELD_COOLDOWN := 10.0
 const SHOT_INTERVAL := 0.24
 const OYEN_SHOT_INTERVAL := SHOT_INTERVAL / 0.50
 const SHOT_POSE_DURATION := 0.20
+const HIT_INVULNERABILITY_DURATION := 1.0
+const HIT_FLASH_COLOR := Color("#ff5353")
 const DEATH_BLINK_DURATION := 2.0
 const HIDDEN_DURATION := 1.0
 const RESPAWN_BLINK_DURATION := 2.0
@@ -105,6 +107,7 @@ func _ready() -> void:
 	sprite.animation_finished.connect(_on_animation_finished)
 	sprite.play(&"idle")
 	_update_shield()
+	_update_hit_flash()
 	if respawn_blink_left > 0.0:
 		_blink(RESPAWN_BLINK_DURATION - respawn_blink_left)
 
@@ -160,6 +163,9 @@ func _add_slide_animation(frames: SpriteFrames) -> void:
 
 func _physics_process(delta: float) -> void:
 	slide_cooldown = maxf(slide_cooldown - delta, 0.0)
+	if hit_cooldown > 0.0:
+		hit_cooldown = maxf(hit_cooldown - delta, 0.0)
+		_update_hit_flash()
 	if health <= 0:
 		if not is_on_floor():
 			velocity.y += GRAVITY * delta
@@ -173,7 +179,6 @@ func _physics_process(delta: float) -> void:
 		else:
 			show()
 			respawn_finished.emit()
-	hit_cooldown = maxf(hit_cooldown - delta, 0.0)
 	double_jump_cooldown = maxf(double_jump_cooldown - delta, 0.0)
 	if shield_cooldown > 0.0:
 		shield_cooldown = maxf(shield_cooldown - delta, 0.0)
@@ -291,6 +296,7 @@ func respawn() -> void:
 	_end_slide()
 	health = MAX_HEALTH
 	hit_cooldown = 0.0
+	_update_hit_flash()
 	respawn_blink_left = RESPAWN_BLINK_DURATION
 	velocity = Vector2.ZERO
 	coyote_time = 0.0
@@ -319,6 +325,12 @@ func _update_death(delta: float) -> void:
 
 func _blink(elapsed: float) -> void:
 	visible = floori(elapsed / BLINK_INTERVAL) % 2 == 0
+
+
+func _update_hit_flash() -> void:
+	var elapsed := HIT_INVULNERABILITY_DURATION - hit_cooldown
+	var flash_red := hit_cooldown > 0.0 and floori(elapsed / BLINK_INTERVAL) % 2 == 0
+	sprite.self_modulate = HIT_FLASH_COLOR if flash_red else Color.WHITE
 
 
 func apply_upgrade(id: Upgrades.Id) -> void:
@@ -352,7 +364,7 @@ func _spawn_dynamite(distance_scale: float) -> void:
 	var origin := global_position + Vector2(0.0, -65.0)
 	var muzzle := Dynamite.clear_muzzle(get_world_2d().direct_space_state, origin, origin + Vector2(38.0 * facing, 0.0))
 	dynamite.position = get_parent().to_local(muzzle)
-	dynamite.size_scale = 1.0 + 0.50 * _upgrade_level(Upgrades.Id.BIG_D)
+	dynamite.size_scale = 1.0 + _upgrade_level(Upgrades.Id.BIG_D)
 	dynamite.launch(facing, distance_scale)
 	get_parent().add_child(dynamite)
 
@@ -487,8 +499,9 @@ func _apply_damage(projectile: bool, damage: int, attacker_position: Vector2) ->
 		return
 	if slide_left > 0.0:
 		_end_slide()
-	hit_cooldown = 0.62
+	hit_cooldown = HIT_INVULNERABILITY_DURATION
 	health = maxi(health - damage, 0)
+	_update_hit_flash()
 	health_changed.emit(health)
 	if throwing and not dynamite_released and health > 0:
 		refill_dynamite()

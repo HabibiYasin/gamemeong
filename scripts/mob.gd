@@ -466,10 +466,13 @@ func _on_attack_frame() -> void:
 				muzzle = origin + direction * minf(43.0, offset.length() * 0.5)
 				bomb.shooter = self
 				bomb.speed_scale = difficulty_speed
-				bomb.velocity = direction * CANNON_SPEED
 			muzzle = Dynamite.clear_muzzle(get_world_2d().direct_space_state, origin, muzzle)
-			if not bomb.cannonball:
-				bomb.launch_at(target - muzzle)
+			var launch_offset := target - muzzle
+			if bomb.cannonball:
+				var flight_time := maxf(launch_offset.length() / CANNON_SPEED, 0.04)
+				bomb.velocity = Dynamite.throw_velocity(launch_offset, flight_time, Dynamite.CANNON_GRAVITY)
+			else:
+				bomb.launch_at(launch_offset)
 			bomb.position = get_parent().to_local(muzzle)
 			get_parent().add_child(bomb)
 

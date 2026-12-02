@@ -182,6 +182,7 @@ func _advance_stage() -> void:
 	next_player.shield_cooldown = player.shield_cooldown
 	next_player.double_jump_cooldown = player.double_jump_cooldown
 	next_player.slide_cooldown = player.slide_cooldown
+	next_player.hit_cooldown = player.hit_cooldown
 	next_player.respawn_blink_left = player.respawn_blink_left
 	get_tree().change_scene_to_node(next_stage)
 
@@ -248,7 +249,7 @@ func _drop_barrel_loot(at: Vector2) -> void:
 	elif roll <= 50:
 		return
 	elif roll <= 60:
-		_spawn_pickup(Pickup.Kind.LIFE, drop_position)
+		_spawn_pickup(Pickup.Kind.HEALTH, drop_position)
 	elif roll <= 70:
 		_spawn_pickup(Pickup.Kind.DYNAMITE, drop_position)
 	else:
